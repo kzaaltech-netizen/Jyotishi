@@ -21,6 +21,22 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  // Every user (guest or real) gets a referral code at creation, so sharing never
+  // waits on a later step. Nullable (rather than required) so this column can be
+  // added to the live table without a backfill — existing rows land as NULL and
+  // get a code lazily assigned the first time GET /api/referral asks for one
+  // (see ensureReferralCode in services/referral.js). referredById is set once,
+  // at creation, from whichever code (if any) was on the request, and is never
+  // reassigned afterwards.
+  referralCode  String? @unique
+  referredById  String?
+  // SetNull (not the Postgres/Prisma default of Restrict) so deleting an account
+  // that happens to have referred other people — DELETE /api/auth/me — is never
+  // blocked by that; the referred users just lose the attribution, keeping the
+  // Referral reward rows (and the tokens already paid out) untouched either way.
+  referredBy    User?   @relation("ReferredBy", fields: [referredById], references: [id], onDelete: SetNull)
+  referredUsers User[]  @relation("ReferredBy")
+
   birthProfile BirthProfile?
   preference   UserPreference?
   charts       Chart[]
@@ -31,6 +47,25 @@ model User {
   reports      Report[]
   gurujiSessions GurujiSession[]
   gurujiUsages   GurujiUsage[]
+  referralsGiven   Referral[] @relation("ReferralsGiven")
+  referralReceived Referral?  @relation("ReferralReceived")
+  pushSubscriptions PushSubscription[]
+}
+
+// ─── Referrals ────────────────────────────────────────────────────────────────
+// One row per *rewarded* referral — created only once the referred person converts
+// from a guest session into a real account (register or Google sign-in), which is
+// the actual anti-abuse gate: a throwaway guest session alone never pays out.
+// referredId is unique so a given person can only ever trigger one payout.
+model Referral {
+  id             String   @id @default(cuid())
+  referrerId     String
+  referrer       User     @relation("ReferralsGiven", fields: [referrerId], references: [id], onDelete: Cascade)
+  referredId     String   @unique
+  referred       User     @relation("ReferralReceived", fields: [referredId], references: [id], onDelete: Cascade)
+  referrerReward Int
+  referredReward Int
+  createdAt      DateTime @default(now())
 }
 
 // ─── Birth Profile ────────────────────────────────────────────────────────────
@@ -172,6 +207,27 @@ model UserPreference {
   summaries          String   @default("")    // serialized summaries or memory
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
+}
+
+// ─── Push Subscriptions (daily re-engagement) ─────────────────────────────────
+// One row per browser/device a user has turned notifications on for — a Web
+// Push endpoint uniquely identifies that browser+device pair, which is why
+// it (not userId) is the unique key: the same person opening the app on their
+// phone and laptop gets two rows and two notifications, not one overwriting
+// the other. `locale` is captured once, from the app's current UI language at
+// the moment the user turns notifications on, so the daily job can send the
+// right-language text without an extra join; it won't follow the user if
+// they later change their language setting, short of resubscribing.
+model PushSubscription {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  locale     String    @default("en")
+  createdAt  DateTime  @default(now())
+  lastSentAt DateTime?
 }
 
 // ─── Admin Dynamic Config ─────────────────────────────────────────────────────

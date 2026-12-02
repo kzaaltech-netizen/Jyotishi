@@ -40,3 +40,8 @@ Thumbs.db
 .neon/
 .neon
 
+
+# Local files
+.vscode/
+*.patch
+*.diff

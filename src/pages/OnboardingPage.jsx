@@ -1,274 +1,266 @@
-import React, { useState, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  AlertCircle,
-  CheckCircle2,
-  ArrowRight,
-  Loader2
-} from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { AnimatePresence, m } from 'motion/react';
+import { AlertCircle, ArrowRight, Calendar, Clock, Loader2, MapPin, User } from '../components/icons/index.jsx';
+import PublicFrame from '../components/shell/PublicFrame.jsx';
+import Stepper, { Step } from '../components/reactbits/Stepper.jsx';
+import ThoughtLine from '../components/reactbits/ThoughtLine.jsx';
+import ConstellationGlyph from '../components/sky/ConstellationGlyph.jsx';
+import { useSky } from '../components/sky/NakshatraSky.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { useTokens } from '../context/TokenContext.jsx';
 import { autocompleteCities } from '../lib/geocoding.js';
-import TopBar from '../components/layout/TopBar.jsx';
-import BirthClock from '../components/ui/BirthClock.jsx';
-import { springTransition, gentleSpring, buttonPress } from '../lib/motion.js';
-import './OnboardingPage.css';
+import useT from '../hooks/useT.js';
+
+// ReactBits Stepper themed with Jyotishly tokens.
+const STEPPER_VARS = {
+  '--stepper-frame': 'rgb(var(--panel) / 0.9)',
+  '--stepper-frame-edge': 'rgb(var(--line))',
+  '--stepper-frame-highlight': 'rgb(var(--panel))',
+  '--stepper-frame-shadow': '0 24px 48px -24px rgb(var(--shadow) / 0.35)',
+  '--stepper-tile': 'rgb(var(--panel))',
+  '--stepper-tile-edge': 'rgb(var(--line))',
+  '--stepper-tile-highlight': 'rgb(var(--panel))',
+  '--stepper-tile-shadow': '0 4px 10px -5px rgb(var(--shadow) / 0.25)',
+  '--stepper-well': 'rgb(var(--panel-2))',
+  '--stepper-track': 'rgb(var(--line))',
+  '--stepper-ink': 'rgb(var(--ink))',
+  '--stepper-muted': 'rgb(var(--muted))',
+  '--stepper-faint': 'rgb(var(--line))',
+  '--stepper-ring': 'rgb(var(--accent) / 0.4)',
+  '--stepper-solid': 'rgb(var(--accent))',
+  '--stepper-solid-ink': 'rgb(var(--accent-ink))',
+  '--stepper-hover-fill': 'rgb(var(--panel-2))',
+};
 
 export default function OnboardingPage() {
-  const { generateNewChart, setCurrentPage, navigateWithCurtain, isGenerating, generateError } = useApp();
+  const { generateNewChart, setCurrentPage, isGenerating, generateError, user } = useApp();
   const { deduct } = useTokens();
+  const { setMood } = useSky();
+  const { t, f, sign, nak } = useT();
+  const o = t.onboarding;
 
-  const [form, setForm] = useState({
-    fullName: '',
-    dob: '',
-    birthTime: '',
-    birthplace: '',
-  });
+  const [form, setForm] = useState({ fullName: '', dob: '', birthTime: '', birthplace: '' });
+  const [cities, setCities] = useState([]);
+  const [city, setCity] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [phase, setPhase] = useState('details'); // details | generating | done
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+  const [current, setCurrent] = useState(1);
+  const debounce = useRef(null);
 
-  const [cityResults, setCityResults] = useState([]);
-  const [selectedCity, setSelectedCity] = useState(null);
-  const [citySearching, setCitySearching] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState({});
-  const [localError, setLocalError] = useState('');
-  const [step, setStep] = useState('details'); // details | generating | intro
-  const [generatedResult, setGeneratedResult] = useState(null);
-  const debounceRef = useRef(null);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const setField = (key, val) => {
-    setForm((prev) => ({ ...prev, [key]: val }));
-    // Clear field-specific error upon typing
-    if (fieldErrors[key]) {
-      setFieldErrors((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
+  const onCity = (val) => {
+    set('birthplace', val);
+    setCity(null);
+    clearTimeout(debounce.current);
+    debounce.current = setTimeout(async () => {
+      if (val.length < 2) return setCities([]);
+      setSearching(true);
+      setCities(await autocompleteCities(val));
+      setSearching(false);
+    }, 400);
+  };
+
+  const stepError = (n) => {
+    if (n === 1 && !form.fullName.trim()) return o.errName;
+    if (n === 2 && !form.dob) return o.errDob;
+    if (n === 2 && !form.birthTime) return o.errTime;
+    if (n === 3 && !form.birthplace.trim()) return o.errPlace;
+    return '';
+  };
+
+  const generate = async () => {
+    for (const n of [1, 2, 3]) {
+      const e = stepError(n);
+      if (e) return setError(e);
     }
-  };
-
-  const handleCityChange = (val) => {
-    setField('birthplace', val);
-    setSelectedCity(null);
-    clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(async () => {
-      if (val.length < 2) {
-        setCityResults([]);
-        return;
-      }
-      setCitySearching(true);
-      const results = await autocompleteCities(val);
-      setCityResults(results);
-      setCitySearching(false);
-    }, 450);
-  };
-
-  const selectCity = (c) => {
-    setSelectedCity(c);
-    setField('birthplace', c.label.split(',')[0]);
-    setCityResults([]);
-  };
-
-  const validate = () => {
-    const errs = {};
-    if (!form.fullName.trim()) errs.fullName = 'Please enter your full name.';
-    if (!form.dob) errs.dob = 'Please select your date of birth.';
-    if (!form.birthTime) errs.birthTime = 'Please enter your exact birth time.';
-    if (!form.birthplace.trim()) errs.birthplace = 'Please select your birth location.';
-    return errs;
-  };
-
-  const isFormComplete = Boolean(
-    form.fullName.trim() && form.dob && form.birthTime && form.birthplace.trim()
-  );
-
-  const handleGenerate = async () => {
-    if (isGenerating) return; // Prevent duplicate submissions
-
-    const errs = validate();
-    if (Object.keys(errs).length > 0) {
-      setFieldErrors(errs);
-      setLocalError(Object.values(errs)[0]);
-      return;
-    }
-
-    setFieldErrors({});
-    setLocalError('');
-    setStep('generating');
-
+    setError('');
+    setPhase('generating');
+    setMood('thinking');
     try {
       deduct('generate_chart', 'Generate natal chart');
-      const profile = {
-        fullName: form.fullName.trim(),
+      const res = await generateNewChart({
+        fullName: form.fullName,
         dob: form.dob,
         birthTime: form.birthTime,
-        birthplace: form.birthplace.trim(),
-        lat: selectedCity?.lat,
-        lon: selectedCity?.lon,
-      };
-      const res = await generateNewChart(profile);
-      setGeneratedResult(res);
-      setStep('intro');
+        birthplace: form.birthplace,
+        lat: city?.lat,
+        lon: city?.lon,
+      });
+      setResult(res);
+      setPhase('done');
+      setMood('answer');
+      setTimeout(() => setMood('idle'), 2500);
     } catch (e) {
-      setStep('details');
-      setLocalError(e.message || 'Chart calculation failed. Please check birth coordinates.');
+      setMood('idle');
+      setPhase('details');
+      setError(e.message || o.errFailed);
     }
   };
 
+  const firstName = form.fullName.split(' ')[0];
+  const moonSign = result?.chart?.planets?.find((p) => p.name === 'Moon')?.sign;
+  const nakshatra = result?.chart?.nakshatra?.name || result?.chart?.planets?.find((p) => p.name === 'Moon')?.nakshatra;
+
   return (
-    <div className="onboarding-page-wrapper">
-      <TopBar />
-
-      <main className="onboarding-main">
+    <PublicFrame>
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center px-4 py-10">
         <AnimatePresence mode="wait">
-          {step === 'details' && (
-            <motion.div
-              key="details"
-              className="onboarding-clock-stage"
-              initial={{ opacity: 0, scale: 0.98, y: 14 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.98, y: -10 }}
-              transition={springTransition}
-            >
-              {/* Stage Header */}
-              <div className="onboarding-stage-header">
-                <div className="shastric-kicker-badge">
-                  <span className="kicker-om">ॐ</span>
-                  <span className="font-label-xs tracking-widest uppercase font-bold text-primary">
-                    होरा समय चक्रम् · SACRED TIMEPIECE
-                  </span>
-                </div>
+          {phase === 'details' && (
+            <m.div key="details" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+              <p className="eyebrow text-center">{o.eyebrow}</p>
+              <h1 className="mt-2 text-center text-3xl sm:text-4xl">{o.title}</h1>
+              <p className="mx-auto mt-2 max-w-md text-center text-muted">
+                {o.sub}
+              </p>
 
-                <h1 className="onboarding-hero-title font-headline-xl text-on-surface mt-2">
-                  Every chart begins with a moment.
-                </h1>
+              <Stepper
+                className="mt-8"
+                width="100%"
+                theme="light"
+                style={STEPPER_VARS}
+                step={current}
+                onStepChange={setCurrent}
+                onFinalStepCompleted={generate}
+                nextButtonText={o.next}
+                completeButtonText={o.finish}
+                backButtonText={o.back}
+                nextButtonProps={{
+                  disabled: isGenerating,
+                  onClick: (e) => {
+                    const msg = stepError(current);
+                    setError(msg);
+                    if (msg) e.preventDefault();
+                  },
+                }}
+              >
+                <Step title={o.stepName}>
+                  <label htmlFor="ob-name" className="field-label">{o.fullName}</label>
+                  <div className="field">
+                    <User className="h-4 w-4 text-muted" aria-hidden="true" />
+                    <input id="ob-name" type="text" value={form.fullName} onChange={(e) => set('fullName', e.target.value)} placeholder={o.namePh} autoComplete="name" />
+                  </div>
+                </Step>
+                <Step title={o.stepTime}>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="ob-dob" className="field-label">{o.dob}</label>
+                      <div className="field">
+                        <Calendar className="h-4 w-4 text-muted" aria-hidden="true" />
+                        <input id="ob-dob" type="date" value={form.dob} onChange={(e) => set('dob', e.target.value)} max={new Date().toISOString().split('T')[0]} />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="ob-time" className="field-label">{o.time}</label>
+                      <div className="field">
+                        <Clock className="h-4 w-4 text-muted" aria-hidden="true" />
+                        <input id="ob-time" type="time" value={form.birthTime} onChange={(e) => set('birthTime', e.target.value)} />
+                      </div>
+                    </div>
+                  </div>
+                  <p className="mt-3 text-xs text-muted">{o.timeHint}</p>
+                </Step>
+                <Step title={o.stepPlace}>
+                  <label htmlFor="ob-place" className="field-label">{o.place}</label>
+                  <div className="field">
+                    <MapPin className="h-4 w-4 text-muted" aria-hidden="true" />
+                    <input
+                      id="ob-place"
+                      type="text"
+                      value={form.birthplace}
+                      onChange={(e) => onCity(e.target.value)}
+                      placeholder={o.placePh}
+                      autoComplete="off"
+                      aria-describedby="ob-place-hint"
+                    />
+                    {searching && <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />}
+                  </div>
+                  {cities.length > 0 && (
+                    <ul className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-line bg-panel" role="listbox" aria-label={o.matches}>
+                      {cities.map((c) => (
+                        <li key={c.displayName}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={city?.displayName === c.displayName}
+                            onClick={() => {
+                              setCity(c);
+                              set('birthplace', c.label.split(',')[0]);
+                              setCities([]);
+                            }}
+                            className="flex min-h-[44px] w-full items-center gap-2 px-3 text-left text-sm hover:bg-panel-2"
+                          >
+                            <MapPin className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                            {c.label}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p id="ob-place-hint" className="mt-3 text-xs text-muted">
+                    {city ? f(o.using, { place: city.label }) : o.pickHint}
+                  </p>
+                </Step>
+              </Stepper>
 
-                <p className="onboarding-hero-subtitle font-editorial-italic text-on-surface-variant mt-1.5">
-                  Set the astronomical instrument to your exact moment of birth to discover your Janam Kundli.
+              {(error || generateError) && (
+                <p role="alert" className="mt-4 flex items-center gap-2 rounded-xl border border-danger/30 bg-panel/90 p-3 text-sm">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+                  {error || generateError}
                 </p>
-              </div>
-
-              {/* General or Calculation Error Banner */}
-              {(localError || generateError) && (
-                <div className="onboarding-error-banner font-body-sm flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-error shrink-0" />
-                  <span>{localError || generateError}</span>
-                </div>
               )}
-
-              {/* The Single Master Interactive Birth Clock */}
-              <BirthClock
-                form={form}
-                onChange={setField}
-                selectedCity={selectedCity}
-                cityResults={cityResults}
-                citySearching={citySearching}
-                onCitySearch={handleCityChange}
-                onSelectCity={selectCity}
-                fieldErrors={fieldErrors}
-                onSubmit={handleGenerate}
-                isGenerating={isGenerating}
-                isComplete={isFormComplete}
-              />
-
-              {/* Classical Shastric Footnote */}
-              <div className="onboarding-stage-footnote font-label-xs text-on-surface-variant">
-                <span>Authentic Sidereal Ephemeris</span>
-                <span className="dot-divider">·</span>
-                <span>Lahiri Ayanamsha</span>
-                <span className="dot-divider">·</span>
-                <span>Sub-arcminute Mathematical Precision</span>
-              </div>
-            </motion.div>
+            </m.div>
           )}
 
-          {step === 'generating' && (
-            <motion.div
-              key="generating"
-              className="generating-card text-center"
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={gentleSpring}
-            >
-              <div className="mantra-circle floating">
-                <Loader2 className="w-8 h-8 text-primary animate-spin" />
+          {phase === 'generating' && (
+            <m.div key="gen" className="card p-8" initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}>
+              <h1 className="text-2xl">{o.calculating}</h1>
+              <div className="mt-5 text-muted">
+                <ThoughtLine label={o.readingSky} steps={o.steps} fontSize={15} showTimer={false} collapseOnSettle={false} />
               </div>
-              <h2 className="font-headline-lg text-primary mt-space-sm">Aligning Your Janam Kundli…</h2>
-              <p className="font-editorial-italic text-on-surface-variant mt-space-2xs">
-                Computing planetary celestial spheres from your exact birth horologe…
-              </p>
-              <div className="gen-steps-list mt-space-lg">
+            </m.div>
+          )}
+
+          {phase === 'done' && (
+            <m.div key="done" className="text-center" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
+              <ConstellationGlyph nakshatra={nakshatra} size={120} className="mx-auto" />
+              <h1 className="mt-4 justify-center font-display text-4xl sm:text-5xl">{f(o.namaste, { name: firstName })}</h1>
+              <p className="mx-auto mt-3 max-w-md text-muted">{o.ready}</p>
+              <dl className="mx-auto mt-8 grid max-w-md grid-cols-3 gap-3">
                 {[
-                  'Resolving geographic coordinates & atmospheric refraction',
-                  'Calculating sidereal planetary longitudes under Lahiri Ayanamsha',
-                  'Structuring 12 classical Bhavas and Janma Nakshatra Pada',
-                  'Calibrating 120-year Vimshottari Dasha sequence'
-                ].map((s) => (
-                  <div key={s} className="gen-step-item">
-                    <span className="gen-dot"></span>
-                    <span className="font-body-sm text-on-surface">{s}</span>
+                  [o.lagna, result?.chart?.lagna?.sign && sign(result.chart.lagna.sign)],
+                  [o.moon, moonSign && sign(moonSign)],
+                  [o.nakshatra, nakshatra && nak(nakshatra)],
+                ].map(([k, v]) => (
+                  <div key={k} className="card p-3">
+                    <dt className="text-xs text-muted">{k}</dt>
+                    <dd className="mt-0.5 font-display text-lg">{v || '—'}</dd>
                   </div>
                 ))}
-              </div>
-            </motion.div>
-          )}
-
-          {step === 'intro' && (
-            <motion.div
-              key="intro"
-              className="intro-card text-center"
-              initial={{ opacity: 0, scale: 0.96, y: 14 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={springTransition}
-            >
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-emerald-100 mb-3">
-                <CheckCircle2 className="w-6 h-6 text-emerald-700" />
-              </div>
-              <span className="font-label-sm text-secondary uppercase tracking-widest font-semibold block">
-                ॥ कुण्डली सम्पूर्णम् · CHART READY ॥
-              </span>
-              <h2 className="font-headline-lg text-on-surface mt-space-2xs">
-                Namaste, {form.fullName.split(' ')[0]}
-              </h2>
-              <p className="font-editorial-italic text-on-surface-variant mt-space-xs max-w-md mx-auto">
-                Your Janam Kundli has been calculated from your exact birth coordinates.
-              </p>
-
-              <div className="intro-editorial-coords mt-space-md">
-                <div className="coord-item">
-                  <span className="font-label-sm text-on-surface-variant">Lagna (लग्न)</span>
-                  <span className="font-headline-sm text-primary font-bold">
-                    {generatedResult?.chart?.lagna?.sign || 'Calculated'}
-                  </span>
+              </dl>
+              {user?.isGuest ? (
+                // Guests see their chart first; asking a question needs an account.
+                <div className="mt-8 flex flex-wrap justify-center gap-3">
+                  <button type="button" className="btn-primary" onClick={() => setCurrentPage('kundli')}>
+                    {o.seeKundli}
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={() => setCurrentPage('dashboard')}>
+                    {o.askQuestion}
+                  </button>
                 </div>
-                <div className="coord-divider">·</div>
-                <div className="coord-item">
-                  <span className="font-label-sm text-on-surface-variant">Chandra (चन्द्र)</span>
-                  <span className="font-headline-sm text-secondary font-bold">
-                    {generatedResult?.chart?.planets?.find((p) => p.name === 'Moon')?.sign || 'Calculated'}
-                  </span>
-                </div>
-                <div className="coord-divider">·</div>
-                <div className="coord-item">
-                  <span className="font-label-sm text-on-surface-variant">Nakshatra (नक्षत्र)</span>
-                  <span className="font-headline-sm text-on-surface font-bold">
-                    {generatedResult?.chart?.nakshatra?.name || 'Calculated'}
-                  </span>
-                </div>
-              </div>
-
-              <motion.button
-                className="btn-submit font-title-md mt-space-xl"
-                onClick={() => navigateWithCurtain('dashboard')}
-                {...buttonPress}
-              >
-                <span>Open Janam Kundli</span>
-                <ArrowRight className="w-4 h-4 ml-1.5" />
-              </motion.button>
-            </motion.div>
+              ) : (
+                <button type="button" className="btn-primary mt-8" onClick={() => setCurrentPage('dashboard')}>
+                  {o.askFirst}
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </m.div>
           )}
         </AnimatePresence>
-      </main>
-    </div>
+      </div>
+    </PublicFrame>
   );
 }

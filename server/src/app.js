@@ -11,6 +11,9 @@ import authRouter          from './routes/auth.js';
 import profileRouter       from './routes/profile.js';
 import chartsRouter        from './routes/charts.js';
 import tokensRouter        from './routes/tokens.js';
+import referralRouter      from './routes/referral.js';
+import pushRouter          from './routes/push.js';
+import cronRouter          from './routes/cron.js';
 import chatRouter          from './routes/chat.js';
 import subscriptionsRouter from './routes/subscriptions.js';
 import purchasesRouter     from './routes/purchases.js';
@@ -36,6 +39,15 @@ if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
 const app = express();
 
 app.disable('x-powered-by');
+
+// Basic security headers on every API response.
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  next();
+});
 app.set('trust proxy', 1); // behind Vercel / reverse proxy
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
@@ -68,6 +80,9 @@ app.use('/api/auth',          authRouter);
 app.use('/api/profile',       profileRouter);
 app.use('/api/charts',        chartsRouter);
 app.use('/api/tokens',        tokensRouter);
+app.use('/api/referral',      referralRouter);
+app.use('/api/push',          pushRouter);
+app.use('/api/cron',          cronRouter);
 app.use('/api/chat',          chatRouter);
 app.use('/api/subscription',  subscriptionsRouter);
 app.use('/api/purchases',     purchasesRouter);
